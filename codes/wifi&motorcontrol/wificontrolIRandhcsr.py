@@ -5,28 +5,28 @@ import time
 from machine import Pin
 
 # --- Wi-Fi Settings ---
-SSID = "YOUR_WIFI_NAME"
-PASSWORD = "YOUR_WIFI_PASSWORD"
+SSID = "arda_iphone"
+PASSWORD = "arda0606"
 
 # --- Sensor Calibration and Thresholds ---
 # Use 0 for TCRT5000 modules that output 0 (LOW) on a white line, 1 for the opposite.
 WHITE_VALUE = 0
 OBSTACLE_DISTANCE_MM = 150  # 15 cm (automatic stop threshold)
 
-# --- Motor Pins ---
-mA1 = Pin(10, Pin.OUT)
-mA2 = Pin(11, Pin.OUT)
-mB1 = Pin(12, Pin.OUT)
-mB2 = Pin(13, Pin.OUT)
+# --- Motor Pins (L293D: IN1..IN4) ---
+mA1 = Pin(16, Pin.OUT)   # L293D Pin 2  (IN1)
+mA2 = Pin(17, Pin.OUT)   # L293D Pin 7  (IN2)
+mB1 = Pin(18, Pin.OUT)   # L293D Pin 10 (IN3)
+mB2 = Pin(19, Pin.OUT)   # L293D Pin 15 (IN4)
 
 # --- IR Sensor Pins ---
-ir_fl = Pin(14, Pin.IN)  # Front Left
-ir_fr = Pin(15, Pin.IN)  # Front Right
-ir_bk = Pin(16, Pin.IN)  # Back Center
+ir_fl = Pin(26, Pin.IN)  # Front Left
+ir_fr = Pin(27, Pin.IN)  # Front Right
+ir_bk = Pin(28, Pin.IN)  # Back Center
 
 # --- HC-SR04 Ultrasonic Sensor Pins (Non-Blocking IRQ) ---
-trig = Pin(17, Pin.OUT)
-echo = Pin(18, Pin.IN)   # Must be connected through a 1kΩ / 2kΩ voltage divider
+trig = Pin(13, Pin.OUT)
+echo = Pin(22, Pin.IN)   # Must be connected through a 1kΩ / 2kΩ voltage divider
 trig.low()
 
 _echo_start_us = 0
