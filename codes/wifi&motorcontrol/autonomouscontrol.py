@@ -6,12 +6,12 @@ import struct
 from machine import Pin, PWM, I2C
 
 # --- AYARLAR ---
-WIFI_TELEMETRI = True      # Yarışma günü False yapın
+WIFI_TELEMETRI = True      # Yarışma günü False yapın (Wi-Fi tamamen kapanır)
 SSID = "WIFI_ADINIZ"
 PASSWORD = "WIFI_SIFRENIZ"
 
 BEYAZ_DEGER = 0            # Beyaz çizgide 0 veren TCRT5000 için 0, tersi için 1
-MAX_PWM = 55000            # 6V TT motorları 2S pilde korumak için üst sınır
+MAX_PWM = 55000            # 6V TT motorları 2S pilde korumak için üst sınır (~%84)
 SCAN_SPEED = 24000         # Yerinde dönerek silindir tarama hızı
 APPROACH_SPEED = 34000     # Silindire yaklaşma hızı
 PUSH_SPEED = 45000         # Silindiri sağa (R) itme hızı
@@ -31,18 +31,20 @@ ST_AVOID_BOUNDARY = "AVOID_BOUNDARY"
 # --- DONANIM PİNLERİ ---
 led = Pin("LED", Pin.OUT)
 
+# L9110S Motor Sürücü (4x PWM)
 mA1 = PWM(Pin(10)); mA2 = PWM(Pin(11))
 mB1 = PWM(Pin(12)); mB2 = PWM(Pin(13))
 for p in (mA1, mA2, mB1, mB2):
     p.freq(1000)
 
+# 3x IR Çizgi Sensörü
 ir_fl = Pin(14, Pin.IN)    # Ön Sol IR
 ir_fr = Pin(15, Pin.IN)    # Ön Sağ IR
 ir_bk = Pin(16, Pin.IN)    # Arka Orta IR
 
-# --- HC-SR04 (Non-Blocking IRQ) ---
+# --- HC-SR04 ULTRASONİK SENSÖR (Non-Blocking IRQ) ---
 trig = Pin(17, Pin.OUT)
-echo = Pin(18, Pin.IN)
+echo = Pin(18, Pin.IN)     # 1kΩ / 2kΩ gerilim bölücü üzerinden bağlanmalı
 trig.low()
 
 _echo_start_us = 0
@@ -75,17 +77,17 @@ def trigger_hcsr04(now_ms):
             pass
         trig.low()
 
-# --- MPU6050 (I2C0: GP0=SDA, GP1=SCL) ---
+# --- MPU6050 IMU (I2C0: GP0=SDA, GP1=SCL) ---
 i2c = I2C(0, sda=Pin(0), scl=Pin(1), freq=400000)
 MPU_ADDR = 0x68
 imu_ok = False
 try:
-    i2c.writeto_mem(MPU_ADDR, 0x6B, b"\x00")
+    i2c.writeto_mem(MPU_ADDR, 0x6B, b"\x00")  # MPU6050 uyandır
     imu_ok = True
 except OSError:
-    print("UYARI: MPU6050 yok! Zamanlayici yedegi aktif.")
+    print("UYARI: MPU6050 bulunamadi! Zamanlayici yedegi aktif.")
 
-# --- PAYLAŞILAN VERİ YAPILARI ---
+# --- PAYLAŞILAN VERİ YAPILARI (Sense -> Compute -> Actuate) ---
 sensors = {
     "fl": False, "fr": False, "bk": False,
     "yaw": 0.0, "dt": 0.01,
@@ -103,13 +105,17 @@ fsm = {
 cal = {"samples": 0, "sum": 0.0, "offset": 0.0}
 
 pid = {
-    "kp": 12.0, "ki": 0.0, "kd": 2.5,
-    "target_yaw": 0.0, "prev_err": 0.0, "integral": 0.0
+    "kp": 12.0,
+    "ki": 0.0,
+    "kd": 2.5,
+    "target_yaw": 0.0,
+    "prev_err": 0.0,
+    "integral": 0.0
 }
 
 actuators = {"left": 0, "right": 0, "brake": False, "led": 0}
 
-# --- OPSİYONEL PASİF WI-FI TELEMETRİ ---
+# --- OPSİYONEL WI-FI TELEMETRİ & CANLI PID AYARI (Non-Blocking) ---
 wlan = None
 poller = select.poll()
 server = None
@@ -121,23 +127,52 @@ if WIFI_TELEMETRI:
     wlan.active(True)
     wlan.connect(SSID, PASSWORD)
 
-def telemetri_gonder(metin):
+def baglantiyi_kapat():
     global conn
+    if conn:
+        try:
+            poller.unregister(conn)
+        except OSError:
+            pass
+        try:
+            conn.close()
+        except OSError:
+            pass
+        conn = None
+
+def telemetri_gonder(metin):
     if conn:
         try:
             conn.sendall((metin + "\n").encode("utf-8"))
         except OSError:
-            try:
-                poller.unregister(conn)
-            except OSError:
-                pass
-            conn.close()
-            conn = None
+            baglantiyi_kapat()
+
+def pid_komut_isle(mesaj):
+    parcalar = mesaj.strip().lower().split()
+    if not parcalar:
+        return
+    cmd = parcalar[0]
+
+    if len(parcalar) == 2 and cmd in ("kp", "ki", "kd"):
+        try:
+            pid[cmd] = float(parcalar[1])
+            pid["integral"] = 0.0  # Yeni kazançta integral birikimini sıfırla
+            telemetri_gonder(
+                f"[OK] {cmd}={pid[cmd]} | Kp:{pid['kp']} Ki:{pid['ki']} Kd:{pid['kd']}"
+            )
+        except ValueError:
+            telemetri_gonder("Kullanim: kp <sayi> | ki <sayi> | kd <sayi>")
+    elif cmd == "pid":
+        telemetri_gonder(f"[PID] Kp:{pid['kp']} Ki:{pid['ki']} Kd:{pid['kd']}")
+    else:
+        telemetri_gonder("Komutlar: kp <sayi> | ki <sayi> | kd <sayi> | pid")
 
 # --- YARDIMCI FONKSİYONLAR ---
 def normalize_angle(a):
-    while a > 180.0: a -= 360.0
-    while a < -180.0: a += 360.0
+    while a > 180.0:
+        a -= 360.0
+    while a < -180.0:
+        a += 360.0
     return a
 
 def set_state(new_state):
@@ -147,7 +182,9 @@ def set_state(new_state):
     fsm["avoid_step"] = 0
     pid["prev_err"] = 0.0
     pid["integral"] = 0.0
-    telemetri_gonder(f"[FSM] -> {new_state} | Yaw:{sensors['yaw']:.1f} | Dist:{sensors['dist_mm']}mm")
+    telemetri_gonder(
+        f"[FSM] -> {new_state} | Yaw:{sensors['yaw']:.1f} | Dist:{sensors['dist_mm']}mm"
+    )
 
 def read_gyro_z():
     raw = i2c.readfrom_mem(MPU_ADDR, 0x47, 2)
@@ -189,7 +226,7 @@ def sense(now_ms, dt_sec):
                 cal["samples"] += 1
             else:
                 rate = gz - cal["offset"]
-                if abs(rate) < 0.3:
+                if abs(rate) < 0.3:  # Küçük jiroskop gürültüsü ölü bölgesi
                     rate = 0.0
                 sensors["yaw"] = normalize_angle(sensors["yaw"] + rate * dt_sec)
         except OSError:
@@ -206,7 +243,7 @@ def compute(now):
     actuators["left"] = 0
     actuators["right"] = 0
 
-    # 1) AÇILIŞ KALİBRASYONU (2.5 sn hareketsiz)
+    # 1) AÇILIŞ KALİBRASYONU (2.5 sn hareketsiz - LED hızlı yanıp söner)
     if st == ST_CALIBRATE:
         actuators["led"] = (elapsed // 100) % 2
         if elapsed >= 2500:
@@ -217,13 +254,14 @@ def compute(now):
             set_state(ST_WAIT_START)
         return
 
-    # 2) ELİ ÇEKME BEKLEMESİ (1.5 sn)
+    # 2) ELİ ÇEKME BEKLEMESİ (1.5 sn - LED yavaş yanıp söner)
     if st == ST_WAIT_START:
         actuators["led"] = (elapsed // 350) % 2
         if elapsed >= 1500:
             set_state(ST_SEARCH)
         return
 
+    # Otonom görev aktif -> LED sabit yanar
     actuators["led"] = 1
 
     # EN YÜKSEK ÖNCELİK: Beyaz Sınır Koruması (Override)
@@ -245,7 +283,6 @@ def compute(now):
             actuators["left"] = -SCAN_SPEED
             actuators["right"] = SCAN_SPEED
         elif elapsed < 4500:
-            # 3.5 sn boyunca yakında cisim yoksa konum değiştirmek için kısa ileri çık
             actuators["left"] = APPROACH_SPEED
             actuators["right"] = APPROACH_SPEED
         else:
@@ -255,7 +292,7 @@ def compute(now):
             pid["target_yaw"] = sensors["yaw"]
             set_state(ST_APPROACH)
 
-    # 4) YAKLAŞMA: Algılanan silindire doğru düz git
+    # 4) YAKLAŞMA: Algılanan silindire doğru PID ile düz git
     elif st == ST_APPROACH:
         if imu_ok:
             u, _ = compute_pid()
@@ -266,8 +303,7 @@ def compute(now):
             actuators["right"] = APPROACH_SPEED
 
         if dist <= CONTACT_MM:
-            # Silindir önümüzde: Faz 1 için Sağ (R = 0.0°) yönüne kilitlen
-            pid["target_yaw"] = 0.0
+            pid["target_yaw"] = 0.0  # Faz 1: Sağ (R = 0.0°) yönüne kilitlen
             set_state(ST_ALIGN_AND_PUSH)
         elif dist > DETECT_MM + 150:
             if fsm["t_lost"] == 0:
@@ -282,18 +318,16 @@ def compute(now):
         if imu_ok:
             u, err = compute_pid()
             if abs(err) > 12.0:
-                # Önce yerinde hedef açıya dön
                 actuators["left"] = -u
                 actuators["right"] = u
             else:
-                # Hizalandı: PID ile düz tutarak ileri it
                 actuators["left"] = PUSH_SPEED - u
                 actuators["right"] = PUSH_SPEED + u
         else:
             actuators["left"] = PUSH_SPEED
             actuators["right"] = PUSH_SPEED
 
-    # 6) SINIRDAN KAÇIŞ
+    # 6) SINIRDAN KAÇIŞ: Aktif Fren -> Geri Çekil -> Merkez Yönüne PID Dönüş
     elif st == ST_AVOID_BOUNDARY:
         atype = fsm["avoid_type"]
         if atype == "BACK":
@@ -341,7 +375,8 @@ def compute(now):
 # --- 3. ACTUATE (HAREKETE GEÇ) ---
 def set_l9110s(pwm1, pwm2, speed, brake):
     if brake:
-        pwm1.duty_u16(65535); pwm2.duty_u16(65535)
+        pwm1.duty_u16(65535)
+        pwm2.duty_u16(65535)
         return
     speed = max(-MAX_PWM, min(MAX_PWM, int(speed)))
     if speed > 0:
@@ -365,12 +400,14 @@ while True:
     now = time.ticks_ms()
     dt_ms = time.ticks_diff(now, son_kontrol)
 
+    # A) 100 Hz (10 ms) Sense -> Compute -> Actuate
     if dt_ms >= 10:
         son_kontrol = now
         sense(now, dt_ms / 1000.0)
         compute(now)
         actuate()
 
+    # B) Non-Blocking Wi-Fi Telemetri & Canlı PID Ayarı
     if WIFI_TELEMETRI:
         if not server_hazir and time.ticks_diff(now, son_wifi) >= 500:
             son_wifi = now
@@ -383,18 +420,40 @@ while True:
                 server.setblocking(False)
                 poller.register(server, select.POLLIN)
                 server_hazir = True
-                print("Telemetri: nc", ip, "1234")
+                print("Telemetri hazir: nc", ip, "1234")
 
         if server_hazir:
-            for sock, _ in poller.poll(0):
+            for sock, event in poller.poll(0):
                 if sock is server:
-                    if conn:
-                        poller.unregister(conn)
-                        conn.close()
+                    baglantiyi_kapat()
                     conn, _ = server.accept()
                     conn.setblocking(False)
-                    telemetri_gonder("ME 220 Otonom Telemetri Baglandi")
+                    poller.register(conn, select.POLLIN)
+                    telemetri_gonder("ME 220 Telemetri + Canli PID (kp/ki/kd <deger> | pid)")
 
+                elif sock is conn:
+                    if event & (select.POLLHUP | select.POLLERR):
+                        baglantiyi_kapat()
+                        continue
+                    try:
+                        veri = conn.recv(256)
+                    except OSError as e:
+                        if e.args and e.args[0] == 11:
+                            continue
+                        baglantiyi_kapat()
+                        continue
+                    if not veri:
+                        baglantiyi_kapat()
+                        continue
+                    try:
+                        metin = veri.decode("utf-8")
+                    except UnicodeError:
+                        continue
+                    for satir in metin.splitlines():
+                        if satir.strip():
+                            pid_komut_isle(satir)
+
+            # Her 250 ms'de bir canlı telemetri bas
             if conn and time.ticks_diff(now, son_telemetri) >= 250:
                 son_telemetri = now
                 telemetri_gonder(
