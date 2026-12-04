@@ -4,32 +4,32 @@ import select
 import time
 from machine import Pin
 
-# --- Wi-Fi Ayarları ---
-SSID = "WIFI_ADINIZ"
-PASSWORD = "WIFI_SIFRENIZ"
+# --- Wi-Fi Settings ---
+SSID = "YOUR_WIFI_NAME"
+PASSWORD = "YOUR_WIFI_PASSWORD"
 
-# --- IR Sensör Kalibrasyonu ---
-# Beyaz çizgide 0 (LOW) veren TCRT5000 modülleri için 0, tersi için 1 yapın.
-BEYAZ_DEGER = 0
+# --- IR Sensor Calibration ---
+# Use 0 for TCRT5000 modules that output 0 (LOW) on a white line, 1 for the opposite.
+WHITE_VALUE = 0
 
-# --- Motor Pinleri ---
+# --- Motor Pins ---
 mA1 = Pin(10, Pin.OUT)
 mA2 = Pin(11, Pin.OUT)
 mB1 = Pin(12, Pin.OUT)
 mB2 = Pin(13, Pin.OUT)
 
-# --- IR Sensör Pinleri ---
-ir_fl = Pin(14, Pin.IN)  # Ön Sol
-ir_fr = Pin(15, Pin.IN)  # Ön Sağ
-ir_bk = Pin(16, Pin.IN)  # Arka Orta
+# --- IR Sensor Pins ---
+ir_fl = Pin(14, Pin.IN)  # Front Left
+ir_fr = Pin(15, Pin.IN)  # Front Right
+ir_bk = Pin(16, Pin.IN)  # Back Center
 
-# --- Sistem Durum Değişkenleri ---
+# --- System State Variables ---
 sensor = {"fl": False, "fr": False, "bk": False}
-onceki_ir = (False, False, False)
-hareket_yonu = "DUR"
-sinir_koruma = True
+prev_ir = (False, False, False)
+move_direction = "STOP"
+boundary_guard = True
 
-# --- Ağ Değişkenleri ---
+# --- Network Variables ---
 wlan = network.WLAN(network.STA_IF)
 wlan.active(True)
 wlan.connect(SSID, PASSWORD)
@@ -37,19 +37,19 @@ wlan.connect(SSID, PASSWORD)
 poller = select.poll()
 server = None
 conn = None
-server_hazir = False
+server_ready = False
 
-def terminale_yaz(metin):
+def write_to_terminal(text):
     global conn
     if conn:
         try:
-            conn.sendall((metin + "\n").encode("utf-8"))
+            conn.sendall((text + "\n").encode("utf-8"))
         except OSError:
             pass
 
-def baglantiyi_kapat():
-    global conn, hareket_yonu
-    hareket_yonu = "DUR"
+def close_connection():
+    global conn, move_direction
+    move_direction = "STOP"
     if conn:
         try:
             poller.unregister(conn)
@@ -57,100 +57,100 @@ def baglantiyi_kapat():
             pass
         conn.close()
         conn = None
-    print("Baglanti kapandi.")
+    print("Connection closed.")
 
-# --- 1. SENSE (ALGILA) ---
+# --- 1. SENSE ---
 def sense():
-    sensor["fl"] = (ir_fl.value() == BEYAZ_DEGER)
-    sensor["fr"] = (ir_fr.value() == BEYAZ_DEGER)
-    sensor["bk"] = (ir_bk.value() == BEYAZ_DEGER)
+    sensor["fl"] = (ir_fl.value() == WHITE_VALUE)
+    sensor["fr"] = (ir_fr.value() == WHITE_VALUE)
+    sensor["bk"] = (ir_bk.value() == WHITE_VALUE)
 
-# --- 2. COMPUTE (HESAPLA) ---
+# --- 2. COMPUTE ---
 def compute():
-    global onceki_ir, hareket_yonu
+    global prev_ir, move_direction
     fl, fr, bk = sensor["fl"], sensor["fr"], sensor["bk"]
 
-    # IR durumu değiştiyse terminale bildir
-    if (fl, fr, bk) != onceki_ir:
-        onceki_ir = (fl, fr, bk)
+    # Report to terminal if IR state changed
+    if (fl, fr, bk) != prev_ir:
+        prev_ir = (fl, fr, bk)
         if fl or fr or bk:
-            terminale_yaz(f"[IR UYARI] OnSol:{int(fl)} OnSag:{int(fr)} Arka:{int(bk)}")
+            write_to_terminal(f"[IR WARNING] FrontLeft:{int(fl)} FrontRight:{int(fr)} Back:{int(bk)}")
 
-    # Sınır koruma (Override)
-    if sinir_koruma:
-        if (fl or fr) and hareket_yonu == "ILERI":
-            hareket_yonu = "DUR"
-            terminale_yaz("ACIL DURUS: On sensor beyaz cizgi gordu!")
-        elif bk and hareket_yonu == "GERI":
-            hareket_yonu = "DUR"
-            terminale_yaz("ACIL DURUS: Arka sensor beyaz cizgi gordu!")
+    # Boundary guard (Override)
+    if boundary_guard:
+        if (fl or fr) and move_direction == "FORWARD":
+            move_direction = "STOP"
+            write_to_terminal("EMERGENCY STOP: Front sensor detected a white line!")
+        elif bk and move_direction == "BACKWARD":
+            move_direction = "STOP"
+            write_to_terminal("EMERGENCY STOP: Rear sensor detected a white line!")
 
-# --- 3. ACTUATE (HAREKETE GEÇ) ---
+# --- 3. ACTUATE ---
 def actuate():
-    if hareket_yonu == "ILERI":
+    if move_direction == "FORWARD":
         mA1.high(); mA2.low();  mB1.high(); mB2.low()
-    elif hareket_yonu == "GERI":
+    elif move_direction == "BACKWARD":
         mA1.low();  mA2.high(); mB1.low();  mB2.high()
-    elif hareket_yonu == "SOL":
+    elif move_direction == "LEFT":
         mA1.low();  mA2.high(); mB1.high(); mB2.low()
-    elif hareket_yonu == "SAG":
+    elif move_direction == "RIGHT":
         mA1.high(); mA2.low();  mB1.low();  mB2.high()
     else:
         mA1.low();  mA2.low();  mB1.low();  mB2.low()
 
-def komut_isle(mesaj):
-    global hareket_yonu, sinir_koruma
+def handle_command(message):
+    global move_direction, boundary_guard
     fl, fr, bk = sensor["fl"], sensor["fr"], sensor["bk"]
 
-    if mesaj == "w":
-        if sinir_koruma and (fl or fr):
-            terminale_yaz("ENGEL: On tarafta beyaz cizgi var, ileri gidilemez!")
+    if message == "w":
+        if boundary_guard and (fl or fr):
+            write_to_terminal("BLOCKED: White line ahead, cannot move forward!")
         else:
-            hareket_yonu = "ILERI"
-            terminale_yaz("OK: Ileri")
-    elif mesaj == "s":
-        if sinir_koruma and bk:
-            terminale_yaz("ENGEL: Arka tarafta beyaz cizgi var, geri gidilemez!")
+            move_direction = "FORWARD"
+            write_to_terminal("OK: Forward")
+    elif message == "s":
+        if boundary_guard and bk:
+            write_to_terminal("BLOCKED: White line behind, cannot move backward!")
         else:
-            hareket_yonu = "GERI"
-            terminale_yaz("OK: Geri")
-    elif mesaj == "a":
-        hareket_yonu = "SOL"
-        terminale_yaz("OK: Sol")
-    elif mesaj == "d":
-        hareket_yonu = "SAG"
-        terminale_yaz("OK: Sag")
-    elif mesaj == "x":
-        hareket_yonu = "DUR"
-        terminale_yaz("OK: Durdu")
-    elif mesaj == "r":
-        terminale_yaz(f"IR Durumu -> OnSol:{int(fl)} | OnSag:{int(fr)} | Arka:{int(bk)}")
-    elif mesaj == "k":
-        sinir_koruma = not sinir_koruma
-        terminale_yaz("Sinir Korumasi: " + ("ACIK" if sinir_koruma else "KAPALI"))
+            move_direction = "BACKWARD"
+            write_to_terminal("OK: Backward")
+    elif message == "a":
+        move_direction = "LEFT"
+        write_to_terminal("OK: Left")
+    elif message == "d":
+        move_direction = "RIGHT"
+        write_to_terminal("OK: Right")
+    elif message == "x":
+        move_direction = "STOP"
+        write_to_terminal("OK: Stopped")
+    elif message == "r":
+        write_to_terminal(f"IR Status -> FrontLeft:{int(fl)} | FrontRight:{int(fr)} | Back:{int(bk)}")
+    elif message == "k":
+        boundary_guard = not boundary_guard
+        write_to_terminal("Boundary Guard: " + ("ON" if boundary_guard else "OFF"))
     else:
-        print("Gelen veri:", mesaj)
-        terminale_yaz("Veri alindi: " + mesaj)
+        print("Received data:", message)
+        write_to_terminal("Data received: " + message)
 
-# --- ZAMANLAYICILAR ---
-son_kontrol_zamani = time.ticks_ms()
-son_wifi_kontrol = time.ticks_ms()
-print("Wi-Fi bekleniyor (sistem bloklanmadan calisiyor)...")
+# --- TIMERS ---
+last_control_time = time.ticks_ms()
+last_wifi_check = time.ticks_ms()
+print("Waiting for Wi-Fi (system keeps running without blocking)...")
 
-# --- ANA DÖNGÜ (%100 NON-BLOCKING) ---
+# --- MAIN LOOP (100% NON-BLOCKING) ---
 while True:
-    simdi = time.ticks_ms()
+    now = time.ticks_ms()
 
-    # A) 100 Hz (10 ms) Sense -> Compute -> Actuate Döngüsü
-    if time.ticks_diff(simdi, son_kontrol_zamani) >= 10:
-        son_kontrol_zamani = simdi
+    # A) 100 Hz (10 ms) Sense -> Compute -> Actuate loop
+    if time.ticks_diff(now, last_control_time) >= 10:
+        last_control_time = now
         sense()
         compute()
         actuate()
 
-    # B) Non-Blocking Wi-Fi Bağlantı Kontrolü (Her 500 ms'de bir)
-    if not server_hazir and time.ticks_diff(simdi, son_wifi_kontrol) >= 500:
-        son_wifi_kontrol = simdi
+    # B) Non-blocking Wi-Fi connection check (every 500 ms)
+    if not server_ready and time.ticks_diff(now, last_wifi_check) >= 500:
+        last_wifi_check = now
         if wlan.isconnected():
             ip = wlan.ifconfig()[0]
             server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -159,39 +159,39 @@ while True:
             server.listen(1)
             server.setblocking(False)
             poller.register(server, select.POLLIN)
-            server_hazir = True
-            print("Baglandi! Ubuntu terminaline yazin: nc", ip, "1234")
+            server_ready = True
+            print("Connected! Type in your Ubuntu terminal: nc", ip, "1234")
 
-    # C) 0 ms Timeout ile Anlık TCP Soket Kontrolü
-    if server_hazir:
+    # C) Instant TCP socket check with 0 ms timeout
+    if server_ready:
         for sock, event in poller.poll(0):
             if sock is server:
                 if conn:
-                    baglantiyi_kapat()
+                    close_connection()
                 conn, addr = server.accept()
                 conn.setblocking(False)
                 poller.register(conn, select.POLLIN)
-                print("Baglanan cihaz:", addr)
-                terminale_yaz("Pico W + IR Hazir. Komutlar: w, s, a, d, x, r, k")
+                print("Connected device:", addr)
+                write_to_terminal("Pico W + IR Ready. Commands: w, s, a, d, x, r, k")
 
             elif sock is conn:
                 if event & (select.POLLHUP | select.POLLERR):
-                    baglantiyi_kapat()
+                    close_connection()
                     continue
                 try:
-                    veri = conn.recv(1024)
+                    data = conn.recv(1024)
                 except OSError as e:
-                    if e.args and e.args[0] == 11:  # EAGAIN: Henüz veri yok
+                    if e.args and e.args[0] == 11:  # EAGAIN: no data yet
                         continue
-                    baglantiyi_kapat()
+                    close_connection()
                     continue
 
-                if not veri:
-                    baglantiyi_kapat()
+                if not data:
+                    close_connection()
                     continue
 
-                # Arka arkaya birden fazla satır geldiyse her birini işle
-                for satir in veri.decode("utf-8").splitlines():
-                    mesaj = satir.strip()
-                    if mesaj:
-                        komut_isle(mesaj)
+                # If multiple lines arrive back to back, handle each one
+                for line in data.decode("utf-8").splitlines():
+                    message = line.strip()
+                    if message:
+                        handle_command(message)
