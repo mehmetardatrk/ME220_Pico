@@ -30,33 +30,33 @@ def wait_release():
     time.sleep_ms(20)          # Small delay for release bounce
 
 
-# Function 3: Mode 1 and Mode 2 (Running lights, with optional pause button)
+# Function 3: Mode 1 and Mode 2 (Running lights, with optional pause/resume button)
 def running(use_btn):
     val = 1          # Start with the first LED on (binary 00000001)
     direction = 1    # 1 means shift left, 0 means shift right
-    paused = False   # Keeps track of pause state for Mode 2
 
     while True:
-        # Only move the light if it is not paused
-        if not paused:
-            show(val)
-            if direction == 1:
-                val = val << 1   # Bitshift left to move to the next LED
-            else:
-                val = val >> 1   # Bitshift right to move back
+        show(val)
+        if direction == 1:
+            val = val << 1   # Bitshift left to move to the next LED
+        else:
+            val = val >> 1   # Bitshift right to move back
 
-            # Change direction when we hit the last LED (128) or first LED (1)
-            if val == 128:
-                direction = 0
-            if val == 1:
-                direction = 1
+        # Change direction when we hit the last LED (128) or first LED (1)
+        if val == 128:
+            direction = 0
+        if val == 1:
+            direction = 1
 
-        # Wait 150ms total, checking the button every 10ms so it reacts fast
-        for i in range(15):
-            if use_btn and btn.value() == 1:
-                paused = not paused  # Switch between pause and resume
-                wait_release()
-            time.sleep_ms(10)
+        time.sleep_ms(120)   # Speed of the running lights
+
+        # For Mode 2: if button is pressed, pause until it is pressed again
+        if use_btn:
+            if btn.value() == 1:
+                wait_release()          # Wait for the pause press to be released
+                while btn.value() == 0: # Stay paused until button is pressed again
+                    pass
+                wait_release()          # Wait for the resume press to be released
 
 
 # Main program: Show menu and ask for user choice
