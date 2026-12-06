@@ -88,7 +88,7 @@ while True:
             text = input("Enter a number [1-255]: ")
             
             if text.isdigit() and 1 <= int(text) <= 255:
-                show(int(text))  # Update LEDs
+                show(int(text))
             else:
                 print("Invalid number! Keeping old display.")
 
