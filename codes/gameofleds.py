@@ -1,5 +1,5 @@
-from machine import Pin  # GPIO pin control
-import time              # Delay and timer functions
+from machine import Pin,PWM
+import time              
 
 # Define 8 LED pins (GP0 = Player 1 side, GP7 = Player 2 side)
 leds = [
@@ -8,7 +8,7 @@ leds = [
 ]
 
 btn1 = Pin(13, Pin.IN, Pin.PULL_DOWN)  # Button 1 (Player 1) on GP13
-btn2 = Pin(14, Pin.IN, Pin.PULL_DOWN)  # Button 2 (Player 2) on GP14
+btn2 = Pin(16, Pin.IN, Pin.PULL_DOWN)  # Button 2 (Player 2) on GP16
 
 # Interrupt flags and debounce timers
 flag1 = False
@@ -16,7 +16,7 @@ flag2 = False
 last1 = 0
 last2 = 0
 
-# ISR for Button 1 (150ms debounce)
+# ISR for Button 1 150ms debounce
 def isr1(pin):
     global flag1, last1
     now = time.ticks_ms()
@@ -24,7 +24,7 @@ def isr1(pin):
         flag1 = True
         last1 = now
 
-# ISR for Button 2 (150ms debounce)
+# ISR for Button 2 150ms debounce
 def isr2(pin):
     global flag2, last2
     now = time.ticks_ms()
@@ -77,7 +77,7 @@ def game_of_leds():
                     print("P2 fired! Warning: P1 is unprotected!")
 
         show(p1 | p2)              # Show both shots using bitwise OR
-        time.sleep_ms(80)          # Fast shot movement speed
+        time.sleep_ms(70)          # Fast shot movement speed
 
         # Check if shots clashed before moving
         if p1 > 0 and p2 > 0 and p1 >= p2:
@@ -115,11 +115,4 @@ def game_of_leds():
 
 # Main menu loop (returns here after each game)
 while True:
-    print("=== GAME OF LEDs ===")
-    print("1 | Start Game")
-    choice = input("Choice: ")
-
-    if choice == "1":
-        game_of_leds()
-    else:
-        print("Invalid choice! Press 1 to start.\n")
+    game_of_leds()
