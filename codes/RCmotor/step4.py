@@ -5,7 +5,7 @@ import time
 P_MIN = 0.6
 P_MAX = 2.4
 
-servo = PWM(Pin(15))
+servo = PWM(Pin(16))
 servo.freq(50)
 
 pot = ADC(Pin(26))  # GP26 (ADC0)
