@@ -1,7 +1,7 @@
 from machine import Pin, PWM
 
-# Initialize PWM on GP15 at 50 Hz (20 ms period)
-servo = PWM(Pin(15))
+# Initialize PWM on GP16 at 50 Hz (20 ms period)
+servo = PWM(Pin(16))
 servo.freq(50)
 
 print("RC Servo Calibration")
