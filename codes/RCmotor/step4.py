@@ -2,8 +2,8 @@ from machine import Pin, PWM, ADC
 import time
 
 # Replace these with the empirical limits found in Step 3 (in ms)
-P_MIN = 0.6
-P_MAX = 2.4
+P_MIN = 0.45
+P_MAX = 2.3
 
 servo = PWM(Pin(16))
 servo.freq(50)
